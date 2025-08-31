@@ -1,13 +1,14 @@
 # MCP Location Server for Termux
 
-This setup provides a Model Context Protocol (MCP) server for location services in Android Termux. Unlike other Android MCP solutions that require ADB or external connections, this runs entirely on your Android device through Termux.
+This provides a Model Context Protocol (MCP) server for GPS location and nearby Wikipedia points of interest in Android Termux. Unlike other Android MCP solutions that require ADB or external connections, this runs entirely on your Android device through Termux.
 
 ## Why Termux MCP Location?
 
 - **Privacy-First**: All processing happens on your device, no external connections required
-- **Simple Setup**: No USB debugging, no ADB, no host computer needed
+- **Simple Setup**: No USB debugging, no ADB, no host computer needed  
 - **Lightweight**: Minimal resource usage compared to automation-based solutions
 - **Direct GPS Access**: Native location API access through Termux:API
+- **Wikipedia Integration**: Automatically finds nearby points of interest
 
 See [COMPARISON.md](COMPARISON.md) for a detailed comparison with other Android MCP solutions.
 
@@ -19,63 +20,60 @@ See [COMPARISON.md](COMPARISON.md) for a detailed comparison with other Android 
 
 ## Quick Start
 
-Run the management script for automatic setup:
+Run the installation script:
 
 ```bash
-./manage-location-mcp.sh setup
+./manage-location-mcp.sh install
 ```
 
 This will:
 - Install all required dependencies (Node.js, termux-api)
-- Set up the MCP server
-- Configure Claude to use the server
+- Configure Claude to use the MCP server
 - Test location services
 
-## Manual Usage
-
-### Interactive Menu
-```bash
-./manage-location-mcp.sh
+Then in Claude, reconnect to the MCP server:
+```
+/mcp reconnect
 ```
 
-### Command Line Options
+## How MCP Servers Work
+
+**Important:** MCP servers are NOT background services. They are automatically managed by Claude:
+- Claude starts the server when needed
+- The server communicates via stdin/stdout
+- It stops when Claude disconnects
+- You don't need to manually start/stop anything
+
+## Usage
+
+### Commands
 ```bash
-# One-time full setup
-./manage-location-mcp.sh setup
-
-# Install dependencies only
+# Install and configure everything
 ./manage-location-mcp.sh install
-
-# Start the MCP server
-./manage-location-mcp.sh start
-
-# Stop the MCP server
-./manage-location-mcp.sh stop
-
-# Restart the server
-./manage-location-mcp.sh restart
-
-# Check server status
-./manage-location-mcp.sh status
 
 # Test location service
 ./manage-location-mcp.sh test
 
-# View logs
-./manage-location-mcp.sh logs
+# Check location permissions
+./manage-location-mcp.sh permission
+
+# Show help
+./manage-location-mcp.sh help
 ```
 
-## Available MCP Tools
+## Available MCP Tool
 
-Once the server is running and configured, Claude will have access to:
+The server provides a single consolidated endpoint:
 
-1. **get_location** - Get current GPS location
-   - Parameters: provider (gps/network/passive), request (once/last/updates)
-
-2. **get_location_info** - Get detailed location with address
-   - Parameters: latitude, longitude (optional, uses current if not provided)
-
-3. **check_location_permission** - Verify location permissions
+**get_location** - Get comprehensive location data
+- Returns GPS coordinates (latitude, longitude, altitude, accuracy, etc.)
+- Includes nearby Wikipedia locations with distances
+- Parameters:
+  - `provider`: gps/network/passive (default: gps)
+  - `request`: once/last/updates (default: once)
+  - `includeNearby`: Include Wikipedia locations (default: true)
+  - `radius`: Search radius in meters (default: 1000, max: 10000)
+  - `limit`: Max nearby results (default: 10, max: 50)
 
 ## Troubleshooting
 
@@ -85,29 +83,25 @@ Once the server is running and configured, Claude will have access to:
 3. Enable location services on your device
 4. Run `./manage-location-mcp.sh test` to verify
 
-### Server won't start?
-1. Check logs: `./manage-location-mcp.sh logs`
-2. Ensure Node.js is installed: `node --version`
-3. Reinstall dependencies: `./manage-location-mcp.sh install`
-
 ### Permission denied errors?
 Make sure the script is executable:
 ```bash
 chmod +x manage-location-mcp.sh
 ```
 
+### "Failed to start" messages?
+This is normal! MCP servers can't run as background services. Just use `/mcp reconnect` in Claude.
+
 ## Files Created
 
-- `~/mcp-location/` - MCP server directory
-- `~/mcp-location/server.js` - The MCP server implementation
-- `~/mcp-location/package.json` - Node.js dependencies
-- `~/mcp-location/mcp-location.pid` - Process ID file
-- `~/mcp-location/mcp-location.log` - Server logs
-- `~/.claude/claude_config.json` - Claude configuration
+- `~/termux-mcp-location/` - MCP server directory
+- `mcp-location-server.js` - The MCP server implementation
+- `package.json` - Node.js dependencies
+- `~/.claude/claude_desktop_config.json` - Claude configuration
 
 ## Security Notes
 
 - Location data is only accessible locally
-- No data is sent to external servers
+- No data is sent to external servers (except Wikipedia API for nearby locations)
 - The MCP server runs with your user permissions
 - Always review scripts before running them

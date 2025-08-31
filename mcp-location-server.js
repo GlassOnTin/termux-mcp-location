@@ -42,31 +42,58 @@ class LocationMCPServer {
               provider: {
                 type: 'string',
                 enum: ['gps', 'network', 'passive'],
-                description: 'Location provider to use',
-                default: 'gps'
+                description: 'Location provider to use (default: gps)'
               },
               request: {
                 type: 'string',
                 enum: ['once', 'last', 'updates'],
-                description: 'Request type: once for single update, last for cached, updates for continuous',
-                default: 'once'
+                description: 'Request type: once for single update, last for cached, updates for continuous (default: once)'
               },
               includeNearby: {
                 type: 'boolean',
-                description: 'Include nearby Wikipedia locations',
-                default: true
+                description: 'Include nearby Wikipedia locations (default: true)'
               },
               radius: {
                 type: 'number',
-                description: 'Search radius for nearby locations in meters (default: 1000, max: 10000)',
-                default: 1000
+                description: 'Search radius for nearby locations in meters (default: 1000, max: 10000)'
               },
               limit: {
                 type: 'number',
-                description: 'Maximum number of nearby results (default: 10, max: 50)',
-                default: 10
+                description: 'Maximum number of nearby results (default: 10, max: 50)'
               }
-            }
+            },
+            required: []
+          }
+        },
+        {
+          name: 'get_directions',
+          description: 'Get routing directions between two points',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              start_lat: {
+                type: 'number',
+                description: 'Starting latitude (uses current location if not provided)'
+              },
+              start_lon: {
+                type: 'number',
+                description: 'Starting longitude (uses current location if not provided)'
+              },
+              end_lat: {
+                type: 'number',
+                description: 'Destination latitude'
+              },
+              end_lon: {
+                type: 'number',
+                description: 'Destination longitude'
+              },
+              mode: {
+                type: 'string',
+                enum: ['driving', 'walking', 'cycling'],
+                description: 'Transportation mode (default: driving)'
+              }
+            },
+            required: ['end_lat', 'end_lon']
           }
         }
       ]
@@ -79,6 +106,9 @@ class LocationMCPServer {
       switch (name) {
         case 'get_location':
           return await this.getLocation(args);
+        
+        case 'get_directions':
+          return await this.getDirections(args);
         
         default:
           throw new Error(`Unknown tool: ${name}`);
@@ -237,6 +267,149 @@ class LocationMCPServer {
         reject(new Error(`Failed to fetch Wikipedia locations: ${error.message}`));
       });
     });
+  }
+
+  async getDirections(args = {}) {
+    try {
+      // Get current location if start point not provided
+      if (!args.start_lat || !args.start_lon) {
+        const termuxBinPath = '/data/data/com.termux/files/usr/bin';
+        const termuxLocation = `${termuxBinPath}/termux-location`;
+        
+        const { stdout, stderr } = await execAsync(
+          `${termuxLocation} -p gps -r once`
+        );
+        
+        if (stderr) {
+          throw new Error(`Failed to get current location: ${stderr}`);
+        }
+        
+        const location = JSON.parse(stdout);
+        args.start_lat = location.latitude;
+        args.start_lon = location.longitude;
+      }
+      
+      const mode = args.mode || 'driving';
+      
+      // Use appropriate OSRM server based on mode
+      // The project-osrm.org demo server only supports driving
+      // OpenStreetMap provides separate servers for each mode
+      let baseUrl;
+      if (mode === 'walking') {
+        baseUrl = 'https://routing.openstreetmap.de/routed-foot/route/v1/driving';
+      } else if (mode === 'cycling') {
+        baseUrl = 'https://routing.openstreetmap.de/routed-bike/route/v1/driving';
+      } else {
+        baseUrl = 'https://router.project-osrm.org/route/v1/driving';
+      }
+      
+      const url = `${baseUrl}/${args.start_lon},${args.start_lat};${args.end_lon},${args.end_lat}?overview=full&steps=true&geometries=geojson`;
+      
+      return new Promise((resolve, reject) => {
+        https.get(url.replace('http://', 'https://'), (res) => {
+          let data = '';
+          
+          res.on('data', (chunk) => {
+            data += chunk;
+          });
+          
+          res.on('end', () => {
+            try {
+              const response = JSON.parse(data);
+              
+              if (response.code !== 'Ok') {
+                throw new Error(response.message || 'Routing failed');
+              }
+              
+              const route = response.routes[0];
+              const legs = route.legs[0];
+              
+              // Format the steps with proper instructions
+              const steps = legs.steps.map((step, index) => {
+                // Build human-readable instruction
+                let instruction;
+                const streetName = step.name || '';
+                const maneuverType = step.maneuver.type;
+                const modifier = step.maneuver.modifier;
+                
+                if (maneuverType === 'depart') {
+                  instruction = streetName ? `Start on ${streetName}` : 'Start';
+                } else if (maneuverType === 'arrive') {
+                  instruction = 'Arrive at destination';
+                } else if (maneuverType === 'turn') {
+                  const turnDirection = modifier || '';
+                  instruction = streetName ? 
+                    `Turn ${turnDirection} onto ${streetName}` : 
+                    `Turn ${turnDirection}`;
+                } else if (maneuverType === 'end of road') {
+                  const turnDirection = modifier || '';
+                  instruction = streetName ? 
+                    `At end of road, turn ${turnDirection} onto ${streetName}` : 
+                    `At end of road, turn ${turnDirection}`;
+                } else {
+                  instruction = streetName ? 
+                    `Continue on ${streetName}` : 
+                    `Continue`;
+                }
+                
+                return {
+                  instruction: instruction.trim(),
+                  distance: Math.round(step.distance),
+                  duration: Math.round(step.duration),
+                  streetName: streetName,
+                  maneuverType: maneuverType,
+                  direction: modifier || ''
+                };
+              });
+              
+              resolve({
+                content: [
+                  {
+                    type: 'text',
+                    text: JSON.stringify({
+                      status: 'success',
+                      start: {
+                        latitude: args.start_lat,
+                        longitude: args.start_lon
+                      },
+                      destination: {
+                        latitude: args.end_lat,
+                        longitude: args.end_lon
+                      },
+                      route: {
+                        distance: Math.round(route.distance),
+                        duration: Math.round(route.duration),
+                        durationMinutes: Math.round(route.duration / 60),
+                        mode: mode,
+                        steps: steps,
+                        summary: `${route.distance < 1000 ? `${Math.round(route.distance)}m` : `${(route.distance / 1000).toFixed(1)}km`}, ${Math.round(route.duration / 60)} mins`
+                      }
+                    }, null, 2)
+                  }
+                ]
+              });
+            } catch (error) {
+              reject(new Error(`Failed to parse routing response: ${error.message}`));
+            }
+          });
+        }).on('error', (error) => {
+          reject(new Error(`Failed to fetch directions: ${error.message}`));
+        });
+      });
+      
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              status: 'error',
+              message: error.message
+            }, null, 2)
+          }
+        ]
+      };
+    }
   }
 
   // Helper function to calculate distance between two coordinates in meters

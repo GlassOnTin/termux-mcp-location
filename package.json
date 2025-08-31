@@ -5,7 +5,7 @@
   "main": "mcp-location-server.js",
   "scripts": {
     "start": "node mcp-location-server.js",
-    "setup": "./manage-location-mcp.sh setup",
+    "install": "./manage-location-mcp.sh install",
     "test": "./manage-location-mcp.sh test"
   },
   "keywords": [

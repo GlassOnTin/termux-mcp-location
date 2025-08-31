@@ -82,18 +82,35 @@ check_permission() {
 configure_claude() {
     print_msg "Configuring Claude to use MCP server..." "$YELLOW"
     
-    # Create .claude directory if it doesn't exist
-    mkdir -p "$HOME/.claude"
-    
-    # Create or update Claude config
-    if [ -f "$CONFIG_FILE" ]; then
-        # Backup existing config
-        cp "$CONFIG_FILE" "$CONFIG_FILE.bak"
-        print_msg "Backed up existing config to $CONFIG_FILE.bak" "$YELLOW"
-    fi
-    
-    # Create the config with MCP server
-    cat > "$CONFIG_FILE" << 'EOF'
+    # Check if we're using Claude Code (has claude CLI command)
+    if command_exists claude; then
+        print_msg "Detected Claude Code - registering MCP server..." "$YELLOW"
+        
+        # Add the MCP server using Claude Code's CLI
+        claude mcp add termux-location node /data/data/com.termux/files/home/termux-mcp-location/mcp-location-server.js
+        
+        if [ $? -eq 0 ]; then
+            print_msg "MCP server registered with Claude Code!" "$GREEN"
+        else
+            print_msg "Failed to register MCP server. Please try manually:" "$RED"
+            print_msg "claude mcp add termux-location node $MCP_SERVER_FILE" "$YELLOW"
+        fi
+    else
+        # Fallback to manual config file creation for other Claude versions
+        print_msg "Claude CLI not found - creating manual configuration..." "$YELLOW"
+        
+        # Create .claude directory if it doesn't exist
+        mkdir -p "$HOME/.claude"
+        
+        # Create or update Claude config
+        if [ -f "$CONFIG_FILE" ]; then
+            # Backup existing config
+            cp "$CONFIG_FILE" "$CONFIG_FILE.bak"
+            print_msg "Backed up existing config to $CONFIG_FILE.bak" "$YELLOW"
+        fi
+        
+        # Create the config with MCP server
+        cat > "$CONFIG_FILE" << 'EOF'
 {
   "mcpServers": {
     "termux-location": {
@@ -106,8 +123,10 @@ configure_claude() {
   }
 }
 EOF
+        
+        print_msg "Manual configuration created at $CONFIG_FILE" "$GREEN"
+    fi
     
-    print_msg "Claude configuration updated!" "$GREEN"
     print_msg "" "$NC"
     print_msg "IMPORTANT: How MCP servers work:" "$YELLOW"
     print_msg "• MCP servers are NOT background services" "$GREEN"
@@ -116,7 +135,7 @@ EOF
     print_msg "• You DON'T need to manually start/stop/restart anything" "$GREEN"
     print_msg "" "$NC"
     print_msg "To use location features in Claude:" "$YELLOW"
-    print_msg "1. Type: /mcp reconnect" "$GREEN"
+    print_msg "1. Type: /mcp" "$GREEN"
     print_msg "2. Use location commands normally" "$GREEN"
 }
 
@@ -162,7 +181,7 @@ case "$1" in
         check_permission
         configure_claude
         print_msg "" "$NC"
-        print_msg "Setup complete! In Claude, type: /mcp reconnect" "$GREEN"
+        print_msg "Setup complete! In Claude, type: /mcp" "$GREEN"
         ;;
     test)
         test_location
@@ -180,7 +199,7 @@ case "$1" in
         print_msg "You don't need to start/stop/restart it." "$GREEN"
         print_msg "" "$NC"
         print_msg "To use location features:" "$YELLOW"
-        print_msg "1. In Claude, type: /mcp reconnect" "$GREEN"
+        print_msg "1. In Claude, type: /mcp" "$GREEN"
         print_msg "2. Use location commands normally" "$GREEN"
         ;;
     *)

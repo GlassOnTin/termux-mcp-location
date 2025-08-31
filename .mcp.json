@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "termux-location": {
+      "command": "node",
+      "args": ["/data/data/com.termux/files/home/termux-mcp-location/mcp-location-server.js"],
+      "env": {
+        "PATH": "/data/data/com.termux/files/usr/bin"
+      }
+    }
+  }
+}
