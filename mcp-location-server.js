@@ -2,8 +2,13 @@
 
 const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
+const { 
+  ListToolsRequestSchema, 
+  CallToolRequestSchema 
+} = require('@modelcontextprotocol/sdk/types.js');
 const { exec } = require('child_process');
 const { promisify } = require('util');
+const https = require('https');
 
 const execAsync = promisify(exec);
 
@@ -26,11 +31,11 @@ class LocationMCPServer {
 
   setupHandlers() {
     // List available tools
-    this.server.setRequestHandler('tools/list', async () => ({
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => ({
       tools: [
         {
           name: 'get_location',
-          description: 'Get current GPS location using termux-location',
+          description: 'Get comprehensive location data including GPS coordinates and nearby Wikipedia points of interest',
           inputSchema: {
             type: 'object',
             properties: {
@@ -45,51 +50,35 @@ class LocationMCPServer {
                 enum: ['once', 'last', 'updates'],
                 description: 'Request type: once for single update, last for cached, updates for continuous',
                 default: 'once'
-              }
-            }
-          }
-        },
-        {
-          name: 'get_location_info',
-          description: 'Get detailed location information including address',
-          inputSchema: {
-            type: 'object',
-            properties: {
-              latitude: {
-                type: 'number',
-                description: 'Latitude for reverse geocoding'
               },
-              longitude: {
+              includeNearby: {
+                type: 'boolean',
+                description: 'Include nearby Wikipedia locations',
+                default: true
+              },
+              radius: {
                 type: 'number',
-                description: 'Longitude for reverse geocoding'
+                description: 'Search radius for nearby locations in meters (default: 1000, max: 10000)',
+                default: 1000
+              },
+              limit: {
+                type: 'number',
+                description: 'Maximum number of nearby results (default: 10, max: 50)',
+                default: 10
               }
             }
-          }
-        },
-        {
-          name: 'check_location_permission',
-          description: 'Check if location permissions are granted',
-          inputSchema: {
-            type: 'object',
-            properties: {}
           }
         }
       ]
     }));
 
     // Handle tool calls
-    this.server.setRequestHandler('tools/call', async (request) => {
+    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const { name, arguments: args } = request.params;
 
       switch (name) {
         case 'get_location':
           return await this.getLocation(args);
-        
-        case 'get_location_info':
-          return await this.getLocationInfo(args);
-        
-        case 'check_location_permission':
-          return await this.checkLocationPermission();
         
         default:
           throw new Error(`Unknown tool: ${name}`);
@@ -100,172 +89,76 @@ class LocationMCPServer {
   async getLocation(args = {}) {
     const provider = args.provider || 'gps';
     const request = args.request || 'once';
+    const includeNearby = args.includeNearby !== false;
+    const radius = Math.min(args.radius || 1000, 10000);
+    const limit = Math.min(args.limit || 10, 50);
     
     try {
       // Check if termux-location is available
-      await execAsync('which termux-location');
-      
-      let command = `termux-location -p ${provider}`;
-      if (request === 'last') {
-        command += ' -r last';
-      } else if (request === 'once') {
-        command += ' -r once';
-      }
-      
-      const { stdout, stderr } = await execAsync(command);
-      
-      if (stderr) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `Error getting location: ${stderr}`
-            }
-          ]
-        };
-      }
+      const termuxBinPath = '/data/data/com.termux/files/usr/bin';
+      const termuxLocation = `${termuxBinPath}/termux-location`;
       
       try {
-        const location = JSON.parse(stdout);
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                status: 'success',
-                location: {
-                  latitude: location.latitude,
-                  longitude: location.longitude,
-                  altitude: location.altitude,
-                  accuracy: location.accuracy,
-                  bearing: location.bearing,
-                  speed: location.speed,
-                  provider: location.provider,
-                  timestamp: new Date().toISOString()
-                }
-              }, null, 2)
-            }
-          ]
-        };
-      } catch (e) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: `Failed to parse location data: ${e.message}`
-            }
-          ]
-        };
-      }
-    } catch (error) {
-      if (error.message.includes('which')) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'termux-location not found. Please install termux-api package and Termux:API app'
-            }
-          ]
-        };
-      }
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Error: ${error.message}`
-          }
-        ]
-      };
-    }
-  }
-
-  async getLocationInfo(args) {
-    if (!args.latitude || !args.longitude) {
-      // Get current location first
-      const locationResult = await this.getLocation();
-      try {
-        const content = JSON.parse(locationResult.content[0].text);
-        if (content.status === 'success') {
-          args.latitude = content.location.latitude;
-          args.longitude = content.location.longitude;
-        } else {
-          return locationResult;
-        }
+        await execAsync(`test -x ${termuxLocation}`);
       } catch {
-        return locationResult;
+        throw new Error('termux-location not found. Please install termux-api package.');
       }
-    }
-
-    try {
-      // Use termux-geocode for reverse geocoding if available
-      const { stdout } = await execAsync(
-        `termux-geocode ${args.latitude} ${args.longitude}`
+      
+      // Get GPS location
+      const { stdout, stderr } = await execAsync(
+        `${termuxLocation} -p ${provider} -r ${request}`
       );
       
-      const addresses = JSON.parse(stdout);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              status: 'success',
-              latitude: args.latitude,
-              longitude: args.longitude,
-              addresses: addresses
-            }, null, 2)
-          }
-        ]
-      };
-    } catch (error) {
-      // Fallback to just coordinates
-      return {
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              status: 'success',
-              latitude: args.latitude,
-              longitude: args.longitude,
-              note: 'Geocoding not available. Install termux-api for address lookup.'
-            }, null, 2)
-          }
-        ]
-      };
-    }
-  }
-
-  async checkLocationPermission() {
-    try {
-      // Try to get location to check permission
-      const { stdout, stderr } = await execAsync('termux-location -r last');
+      if (stderr) {
+        throw new Error(`termux-location error: ${stderr}`);
+      }
       
-      if (stderr && stderr.includes('permission')) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                status: 'error',
-                hasPermission: false,
-                message: 'Location permission not granted. Please grant location permission to Termux:API app'
-              }, null, 2)
-            }
-          ]
-        };
+      let location;
+      try {
+        location = JSON.parse(stdout);
+      } catch (e) {
+        throw new Error(`Failed to parse location data: ${e.message}`);
+      }
+      
+      // Build response with GPS data
+      const response = {
+        status: 'success',
+        coordinates: {
+          latitude: location.latitude,
+          longitude: location.longitude,
+          altitude: location.altitude,
+          accuracy: location.accuracy,
+          bearing: location.bearing,
+          speed: location.speed,
+          provider: location.provider,
+          timestamp: new Date().toISOString()
+        }
+      };
+      
+      // Add nearby Wikipedia locations if requested
+      if (includeNearby && location.latitude && location.longitude) {
+        try {
+          const nearbyData = await this.getNearbyWikipediaLocations(
+            location.latitude,
+            location.longitude,
+            radius,
+            limit
+          );
+          response.nearby = nearbyData;
+        } catch (error) {
+          response.nearbyError = `Could not fetch nearby locations: ${error.message}`;
+        }
       }
       
       return {
         content: [
           {
             type: 'text',
-            text: JSON.stringify({
-              status: 'success',
-              hasPermission: true,
-              message: 'Location permission is granted'
-            }, null, 2)
+            text: JSON.stringify(response, null, 2)
           }
         ]
       };
+      
     } catch (error) {
       return {
         content: [
@@ -273,7 +166,7 @@ class LocationMCPServer {
             type: 'text',
             text: JSON.stringify({
               status: 'error',
-              message: `Could not check permission: ${error.message}`
+              message: error.message
             }, null, 2)
           }
         ]
@@ -281,10 +174,92 @@ class LocationMCPServer {
     }
   }
 
+  async getNearbyWikipediaLocations(latitude, longitude, radius, limit) {
+    return new Promise((resolve, reject) => {
+      const params = new URLSearchParams({
+        action: 'query',
+        list: 'geosearch',
+        gscoord: `${latitude}|${longitude}`,
+        gsradius: radius.toString(),
+        gslimit: limit.toString(),
+        format: 'json',
+        origin: '*'
+      });
+
+      const url = `https://en.wikipedia.org/w/api.php?${params.toString()}`;
+      
+      const options = {
+        headers: {
+          'User-Agent': 'TermuxLocationMCP/1.0 (https://github.com/GlassOnTin/termux-mcp-location)'
+        }
+      };
+
+      https.get(url, options, (res) => {
+        let data = '';
+        
+        res.on('data', (chunk) => {
+          data += chunk;
+        });
+
+        res.on('end', () => {
+          try {
+            const response = JSON.parse(data);
+            const locations = response.query?.geosearch || [];
+            
+            // Calculate distances and sort by distance
+            const locationsWithDistance = locations.map(loc => {
+              const distance = this.calculateDistance(
+                latitude, 
+                longitude, 
+                loc.lat, 
+                loc.lon
+              );
+              return {
+                title: loc.title,
+                pageid: loc.pageid,
+                latitude: loc.lat,
+                longitude: loc.lon,
+                distance: Math.round(distance),
+                url: `https://en.wikipedia.org/?curid=${loc.pageid}`
+              };
+            }).sort((a, b) => a.distance - b.distance);
+
+            resolve({
+              searchRadius: radius,
+              locations: locationsWithDistance,
+              count: locationsWithDistance.length
+            });
+          } catch (error) {
+            reject(new Error(`Failed to parse Wikipedia response: ${error.message}`));
+          }
+        });
+      }).on('error', (error) => {
+        reject(new Error(`Failed to fetch Wikipedia locations: ${error.message}`));
+      });
+    });
+  }
+
+  // Helper function to calculate distance between two coordinates in meters
+  calculateDistance(lat1, lon1, lat2, lon2) {
+    const R = 6371e3; // Earth's radius in meters
+    const φ1 = lat1 * Math.PI / 180;
+    const φ2 = lat2 * Math.PI / 180;
+    const Δφ = (lat2 - lat1) * Math.PI / 180;
+    const Δλ = (lon2 - lon1) * Math.PI / 180;
+
+    const a = Math.sin(Δφ/2) * Math.sin(Δφ/2) +
+              Math.cos(φ1) * Math.cos(φ2) *
+              Math.sin(Δλ/2) * Math.sin(Δλ/2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+
+    return R * c;
+  }
+
   async run() {
     const transport = new StdioServerTransport();
     await this.server.connect(transport);
-    console.error('Termux Location MCP server running');
+    // MCP servers communicate via stdio, so this message goes to the log file
+    // Don't write to stderr as it may interfere with the protocol
   }
 }
 

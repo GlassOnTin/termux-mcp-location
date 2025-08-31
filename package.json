@@ -19,7 +19,7 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^0.6.2"
+    "@modelcontextprotocol/sdk": "^1.17.4"
   },
   "engines": {
     "node": ">=16.0.0"

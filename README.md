@@ -1,6 +1,15 @@
 # MCP Location Server for Termux
 
-This setup provides a Model Context Protocol (MCP) server for location services in Android Termux.
+This setup provides a Model Context Protocol (MCP) server for location services in Android Termux. Unlike other Android MCP solutions that require ADB or external connections, this runs entirely on your Android device through Termux.
+
+## Why Termux MCP Location?
+
+- **Privacy-First**: All processing happens on your device, no external connections required
+- **Simple Setup**: No USB debugging, no ADB, no host computer needed
+- **Lightweight**: Minimal resource usage compared to automation-based solutions
+- **Direct GPS Access**: Native location API access through Termux:API
+
+See [COMPARISON.md](COMPARISON.md) for a detailed comparison with other Android MCP solutions.
 
 ## Prerequisites
 
